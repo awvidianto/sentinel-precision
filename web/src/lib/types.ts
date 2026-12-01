@@ -402,6 +402,7 @@ export interface Company {
   name: string;
   logo?: string; // remote logo URL; when empty the frontend uses the first letter of the name
   asset_count: number;
+  is_client?: boolean;
   scope?: ScopeRow[];
 }
 
@@ -1910,4 +1911,33 @@ export interface PortalUser {
   disabled: boolean;
   created_by: string;
   created_at: string;
+}
+
+// ---- Portal companies and their host inventory ----
+export interface PortalCompany {
+  id: number;
+  name: string;
+  industry: string;
+  region: string;
+  scale: string;
+  portal_status: string;
+  hosts_active: number;
+  created_at: string;
+}
+
+export interface CompanyProfileInput {
+  industry: string;
+  region: string;
+  scale: string;
+}
+
+export interface CompanyHost {
+  id: number;
+  company_id: number;
+  hostname: string;
+  status: "active" | "retired";
+  month_key: string;
+  created_by: string;
+  created_at: string;
+  retired_at?: string;
 }

@@ -78,10 +78,14 @@ var adminAllowedPaths = []struct {
 	{"GET", "/api/health"},
 	{"GET", "/api/stats"},
 	{"GET", "/api/task-categories"},
+	{"GET", "/api/portal/companies"},
 	{"GET", "/api/companies"},
+	{"POST", "/api/companies"},
+	{"PATCH", "/api/companies"},
 	{"GET", "/api/tasks"},
 	{"GET", "/api/findings"},
 	{"GET", "/api/activity"},
+	{"DELETE", "/api/hosts"},
 }
 
 // adminAllowed reports whether the admin role may use method+path.

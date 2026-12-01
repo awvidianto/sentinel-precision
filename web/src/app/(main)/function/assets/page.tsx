@@ -56,8 +56,10 @@ import {
   SheetTitle,
   SheetTrigger,
 } from "@/components/ui/sheet";
+import { Switch } from "@/components/ui/switch";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { t } from "@/i18n";
 import { api } from "@/lib/api";
 import { parseCompanyScopeText } from "@/lib/company-scope";
 import { httpHref } from "@/lib/http-href";
@@ -65,7 +67,6 @@ import { httpStatusTone } from "@/lib/status";
 import type { Asset, Company, CompanyScopeRule } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import { useActiveCompanyID } from "@/stores/company/company-store";
-import { t } from "@/i18n";
 
 const METHOD_COLOR: Record<string, string> = {
   GET: "bg-emerald-100 text-emerald-700",
@@ -355,6 +356,7 @@ export default function AssetsPage() {
                 <TableHeader className="sticky top-0 z-10 bg-card">
                   <TableRow>
                     <TableHead>{t("Company")}</TableHead>
+                    <TableHead className="w-24">{t("Client")}</TableHead>
                     <TableHead className="w-24 text-right">{t("Assets")}</TableHead>
                     <TableHead>{t("Asset scope")}</TableHead>
                     <TableHead className="w-36 text-right">{t("Actions")}</TableHead>
@@ -368,6 +370,20 @@ export default function AssetsPage() {
                           <CompanyAvatar name={c.name} logo={c.logo} />
                           <span className="font-medium">{c.name}</span>
                         </div>
+                      </TableCell>
+                      <TableCell>
+                        <Switch
+                          checked={!!c.is_client}
+                          onCheckedChange={async (v) => {
+                            try {
+                              await api.setCompanyClient(c.id, v);
+                              refresh();
+                            } catch {
+                              toast.error(t("Could not update the client flag"));
+                            }
+                          }}
+                          aria-label={t("Mark {name} as a portal client", { name: c.name })}
+                        />
                       </TableCell>
                       <TableCell className="text-right tabular-nums text-sm">{c.asset_count}</TableCell>
                       <TableCell>
@@ -405,7 +421,7 @@ export default function AssetsPage() {
                   ))}
                   {companies.length === 0 && (
                     <TableRow>
-                      <TableCell colSpan={4} className="py-10 text-center text-sm text-muted-foreground">
+                      <TableCell colSpan={5} className="py-10 text-center text-sm text-muted-foreground">
                         {t(
                           'No companies yet. Click "Add company" in the top-right corner and fill in the asset scope; the system will automatically claim matching assets.',
                         )}

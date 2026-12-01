@@ -10,22 +10,22 @@ import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { t } from "@/i18n";
 import { api } from "@/lib/api";
-import type { Company, Task } from "@/lib/types";
+import type { PortalCompany, Task } from "@/lib/types";
 
 // Read-only overview: what the portal currently holds. Write actions arrive in
 // the company/host and task phases.
 export default function PortalOverviewPage() {
-  const [companies, setCompanies] = React.useState<Company[]>([]);
+  const [companies, setCompanies] = React.useState<PortalCompany[]>([]);
   const [tasks, setTasks] = React.useState<Task[]>([]);
   const [loading, setLoading] = React.useState(true);
   const [error, setError] = React.useState("");
 
   React.useEffect(() => {
     let alive = true;
-    Promise.all([api.companies(), api.tasks()])
+    Promise.all([api.portalCompanies(), api.tasks()])
       .then(([c, r]) => {
         if (!alive) return;
-        setCompanies(c);
+        setCompanies(c.companies);
         setTasks(r.tasks);
       })
       .catch(() => alive && setError(t("Unable to load the overview")))

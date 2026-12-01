@@ -788,6 +788,14 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/users/{id}/password", s.setUserPassword)
 	mux.HandleFunc("DELETE /api/users/{id}", s.deleteUser)
 
+	// Portal: client companies, their host inventory and the monthly quota.
+	mux.HandleFunc("GET /api/portal/companies", s.listPortalCompanies)
+	mux.HandleFunc("GET /api/companies/{id}/hosts", s.listCompanyHosts)
+	mux.HandleFunc("POST /api/companies/{id}/hosts", s.createCompanyHost)
+	mux.HandleFunc("DELETE /api/hosts/{id}", s.retireHost)
+	mux.HandleFunc("PATCH /api/companies/{id}/profile", s.updateCompanyProfile)
+	mux.HandleFunc("POST /api/companies/{id}/client", s.setCompanyClient)
+
 	mux.HandleFunc("GET /api/health", s.health)
 	mux.HandleFunc("GET /api/ready", s.ready)
 	mux.HandleFunc("GET /api/stats", s.stats)

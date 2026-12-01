@@ -156,6 +156,15 @@ func (s *Server) createCompany(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return
 	}
+	// A company created from the portal belongs to the portal: mark it as a client
+	// so the admin can see it again. The operator may create client or internal
+	// companies from the console and toggle the flag afterwards.
+	if !actorFrom(r).IsOperator() {
+		if err := s.pg(w).SetCompanyClient(id, true); err != nil {
+			writeErr(w, 500, "company created but could not be marked as a client: "+err.Error())
+			return
+		}
+	}
 	out := map[string]any{
 		"id":            id,
 		"created":       true,

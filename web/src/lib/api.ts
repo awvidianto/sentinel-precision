@@ -115,6 +115,9 @@ import type {
   TrafficHost,
   TrafficReplayRequest,
   TrafficReplayResult,
+  CompanyHost,
+  CompanyProfileInput,
+  PortalCompany,
   PortalUser,
   TrafficResp,
   TrafficStreamDirection,
@@ -586,6 +589,20 @@ export const api = {
   setPortalUserPassword: (id: number, newPassword: string) =>
     post<{ ok: boolean }>(`/users/${id}/password`, { new_password: newPassword }),
   deletePortalUser: (id: number) => del<{ deleted: boolean }>(`/users/${id}`),
+
+  // ---- portal companies + hosts ----
+  portalCompanies: () => get<{ companies: PortalCompany[]; quota: number }>("/portal/companies"),
+  updateCompanyProfile: (id: number, profile: CompanyProfileInput) =>
+    patch<PortalCompany>(`/companies/${id}/profile`, profile),
+  setCompanyClient: (id: number, isClient: boolean) =>
+    post<{ ok: boolean }>(`/companies/${id}/client`, { is_client: isClient }),
+  companyHosts: (id: number) =>
+    get<{ hosts: CompanyHost[]; month: string; used: number; quota: number; over_quota: boolean }>(
+      `/companies/${id}/hosts`,
+    ),
+  createCompanyHost: (id: number, hostname: string) =>
+    post<{ host: CompanyHost; used: number; quota: number; over_quota: boolean }>(`/companies/${id}/hosts`, { hostname }),
+  retireHost: (hostId: number) => del<{ retired: boolean }>(`/hosts/${hostId}`),
 
   // ---- companies (company + asset scope; the single source of ownership) ----
   companies: () => get<Company[]>("/companies").then(arr),
