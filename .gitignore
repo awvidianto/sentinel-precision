@@ -44,6 +44,8 @@ Thumbs.db
 
 # JWT signing key (generated at runtime, stored in the project root, never committed)
 /jwt.key
+# Portal document store: lives beside the key, outside the browsable workspace.
+/portal-docs/
 /secret.key
 /keys/
 
