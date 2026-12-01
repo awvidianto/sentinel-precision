@@ -1941,3 +1941,20 @@ export interface CompanyHost {
   created_at: string;
   retired_at?: string;
 }
+
+export type DocumentKind = "authorization_letter" | "nda" | "sow";
+
+export interface CompanyDocument {
+  id: number;
+  company_id: number;
+  kind: DocumentKind;
+  filename: string;
+  content_type: string;
+  size_bytes: number;
+  status: "pending" | "approved" | "rejected";
+  note: string;
+  uploaded_by: string;
+  uploaded_at: string;
+  reviewed_by: string;
+  reviewed_at?: string;
+}

@@ -115,8 +115,10 @@ import type {
   TrafficHost,
   TrafficReplayRequest,
   TrafficReplayResult,
+  CompanyDocument,
   CompanyHost,
   CompanyProfileInput,
+  DocumentKind,
   PortalCompany,
   PortalUser,
   TrafficResp,
@@ -153,7 +155,7 @@ export async function http<T>(path: string, init?: RequestInit): Promise<T> {
   const r = await fetch(`/api${path}`, {
     ...init,
     headers: {
-      ...(init?.body ? { "Content-Type": "application/json" } : {}),
+      ...(init?.body && !(init.body instanceof FormData) ? { "Content-Type": "application/json" } : {}),
       ...(token ? { Authorization: `Bearer ${token}` } : {}),
       ...(init?.headers as Record<string, string> | undefined),
     },
@@ -245,6 +247,7 @@ const put = <T>(p: string, body?: unknown) =>
   http<T>(p, { method: "PUT", body: body ? JSON.stringify(body) : undefined });
 const patch = <T>(p: string, body?: unknown) =>
   http<T>(p, { method: "PATCH", body: body ? JSON.stringify(body) : undefined });
+const postForm = <T>(p: string, body: FormData) => http<T>(p, { method: "POST", body });
 const del = <T>(p: string, body?: unknown) =>
   http<T>(p, { method: "DELETE", body: body ? JSON.stringify(body) : undefined });
 
@@ -603,6 +606,33 @@ export const api = {
   createCompanyHost: (id: number, hostname: string) =>
     post<{ host: CompanyHost; used: number; quota: number; over_quota: boolean }>(`/companies/${id}/hosts`, { hostname }),
   retireHost: (hostId: number) => del<{ retired: boolean }>(`/hosts/${hostId}`),
+
+  // ---- company documents (TA / NDA / SoW) ----
+  companyDocuments: (companyId: number) =>
+    get<{ documents: CompanyDocument[]; kinds: DocumentKind[] }>(`/companies/${companyId}/documents`),
+  uploadCompanyDocument: (companyId: number, kind: DocumentKind, file: File) => {
+    const form = new FormData();
+    form.append("file", file);
+    return postForm<CompanyDocument>(`/companies/${companyId}/documents?kind=${kind}`, form);
+  },
+  deleteDocument: (id: number) => del<{ deleted: boolean }>(`/documents/${id}`),
+  reviewDocument: (id: number, status: "approved" | "rejected", note = "") =>
+    post<CompanyDocument>(`/documents/${id}/review`, { status, note }),
+  // The file endpoint needs the bearer token, so it is fetched and saved client-side.
+  downloadDocument: async (id: number, filename: string) => {
+    const token = getToken();
+    const res = await fetch(`/api/documents/${id}/file`, {
+      headers: token ? { Authorization: `Bearer ${token}` } : {},
+    });
+    if (!res.ok) throw new Error(`download failed: ${res.status}`);
+    const blob = await res.blob();
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = filename;
+    a.click();
+    URL.revokeObjectURL(url);
+  },
 
   // ---- companies (company + asset scope; the single source of ownership) ----
   companies: () => get<Company[]>("/companies").then(arr),

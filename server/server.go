@@ -52,6 +52,7 @@ type Server struct {
 	ctx    context.Context
 
 	skillDir string // root directory for skill subdirectories
+	docDir   string // portal document store, outside the browsable workspace
 	jwtKey   []byte // HS256 signing key loaded from / generated into keyDir/jwt.key
 
 	scrubSecrets bool // drop SENTINEL_PRECISION_PG_DSN and the API keys from the environment once read (binary only)
@@ -198,7 +199,7 @@ func New(ctx context.Context, m *Manager, skillDir string, dataDir string, keyDi
 	if err != nil {
 		log.Fatalf("[auth] JWT key: %v", err)
 	}
-	s := &Server{m: m, engine: NewEngine(m), ctx: ctx, skillDir: skillDir, jwtKey: key, chatBusy: map[string]bool{},
+	s := &Server{m: m, engine: NewEngine(m), ctx: ctx, skillDir: skillDir, docDir: filepath.Join(keyDir, "portal-docs"), jwtKey: key, chatBusy: map[string]bool{},
 		chatCancel: map[string]context.CancelCauseFunc{}, triggerQ: map[string][]triggeredRun{},
 		triggerActive: map[string]int{}, triggerCfg: map[string]triggerBehavior{},
 		profChatAgents: map[int64]*agent.ChatAgent{},
@@ -795,6 +796,11 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("DELETE /api/hosts/{id}", s.retireHost)
 	mux.HandleFunc("PATCH /api/companies/{id}/profile", s.updateCompanyProfile)
 	mux.HandleFunc("POST /api/companies/{id}/client", s.setCompanyClient)
+	mux.HandleFunc("GET /api/companies/{id}/documents", s.listCompanyDocuments)
+	mux.HandleFunc("POST /api/companies/{id}/documents", s.uploadCompanyDocument)
+	mux.HandleFunc("GET /api/documents/{id}/file", s.downloadDocument)
+	mux.HandleFunc("POST /api/documents/{id}/review", s.reviewDocument)
+	mux.HandleFunc("DELETE /api/documents/{id}", s.deleteDocument)
 
 	mux.HandleFunc("GET /api/health", s.health)
 	mux.HandleFunc("GET /api/ready", s.ready)

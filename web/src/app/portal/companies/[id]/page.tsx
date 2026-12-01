@@ -5,7 +5,7 @@ import * as React from "react";
 import Link from "next/link";
 import { useParams } from "next/navigation";
 
-import { ArrowLeftIcon, Loader2Icon, PlusIcon, Trash2Icon } from "lucide-react";
+import { ArrowLeftIcon, DownloadIcon, FileTextIcon, Loader2Icon, PlusIcon, Trash2Icon, UploadIcon } from "lucide-react";
 import { toast } from "sonner";
 
 import { Badge } from "@/components/ui/badge";
@@ -15,7 +15,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { t } from "@/i18n";
 import { api } from "@/lib/api";
-import type { CompanyHost, PortalCompany } from "@/lib/types";
+import type { CompanyDocument, CompanyHost, DocumentKind, PortalCompany } from "@/lib/types";
 
 // Host inventory for one client. Flat hostnames only: no wildcard, no scheme
 // required (the API normalizes and rejects wildcards).
@@ -35,12 +35,16 @@ export default function PortalCompanyDetailPage() {
   const [region, setRegion] = React.useState("");
   const [scale, setScale] = React.useState("");
   const [savingProfile, setSavingProfile] = React.useState(false);
+  const [documents, setDocuments] = React.useState<CompanyDocument[]>([]);
+  const [uploading, setUploading] = React.useState<DocumentKind | "">("");
+  const fileInputs = React.useRef<Record<string, HTMLInputElement | null>>({});
 
   const load = React.useCallback(() => {
     if (!companyId) return;
     setLoading(true);
-    Promise.all([api.portalCompanies(), api.companyHosts(companyId)])
-      .then(([list, hostPage]) => {
+    Promise.all([api.portalCompanies(), api.companyHosts(companyId), api.companyDocuments(companyId)])
+      .then(([list, hostPage, docs]) => {
+        setDocuments(docs.documents);
         const found = list.companies.find((c) => c.id === companyId) ?? null;
         setCompany(found);
         if (found) {
@@ -81,6 +85,32 @@ export default function PortalCompanyDetailPage() {
       load();
     } catch {
       toast.error(t("Could not retire the host"));
+    }
+  }
+
+  async function upload(kind: DocumentKind, file: File | null) {
+    if (!file) return;
+    setUploading(kind);
+    try {
+      await api.uploadCompanyDocument(companyId, kind, file);
+      toast.success(t("Document uploaded"));
+      load();
+    } catch {
+      toast.error(t("Upload failed (allowed: pdf, png, jpg, webp, txt, md, doc, docx up to 25 MiB)"));
+    } finally {
+      setUploading("");
+      const input = fileInputs.current[kind];
+      if (input) input.value = "";
+    }
+  }
+
+  async function removeDocument(doc: CompanyDocument) {
+    try {
+      await api.deleteDocument(doc.id);
+      toast.success(t("Document deleted"));
+      load();
+    } catch {
+      toast.error(t("Could not delete the document"));
     }
   }
 
@@ -162,6 +192,109 @@ export default function PortalCompanyDetailPage() {
                   {savingProfile ? t("Saving…") : t("Save profile")}
                 </Button>
               </form>
+            </CardContent>
+          </Card>
+
+          <Card>
+            <CardHeader>
+              <CardTitle className="text-sm">{t("Foundation documents")}</CardTitle>
+              <CardDescription>
+                {t(
+                  "Authorization letter, NDA and SoW. Uploads do not block a run; the operator rejects or approves them.",
+                )}
+              </CardDescription>
+            </CardHeader>
+            <CardContent className="flex flex-col gap-4">
+              {(
+                [
+                  ["authorization_letter", "Authorization letter"],
+                  ["nda", "NDA"],
+                  ["sow", "Statement of Work"],
+                ] as [DocumentKind, string][]
+              ).map(([kind, label]) => (
+                <div
+                  key={kind}
+                  className="flex flex-wrap items-center justify-between gap-2 border-b pb-2 last:border-0"
+                >
+                  <span className="text-sm">{t(label)}</span>
+                  <div className="flex items-center gap-2">
+                    <input
+                      ref={(el) => {
+                        fileInputs.current[kind] = el;
+                      }}
+                      type="file"
+                      className="hidden"
+                      accept=".pdf,.png,.jpg,.jpeg,.webp,.txt,.md,.doc,.docx"
+                      onChange={(e) => upload(kind, e.target.files?.[0] ?? null)}
+                    />
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      className="gap-2"
+                      disabled={uploading === kind}
+                      onClick={() => fileInputs.current[kind]?.click()}
+                    >
+                      <UploadIcon className="size-4" />
+                      {uploading === kind ? t("Uploading…") : t("Upload")}
+                    </Button>
+                  </div>
+                </div>
+              ))}
+
+              <div className="divide-y">
+                {documents.length === 0 ? (
+                  <p className="py-4 text-muted-foreground text-sm">{t("No document uploaded")}</p>
+                ) : (
+                  documents.map((doc) => (
+                    <div key={doc.id} className="flex flex-wrap items-center justify-between gap-2 py-2 text-sm">
+                      <span className="flex min-w-0 flex-col">
+                        <span className="flex items-center gap-2 truncate">
+                          <FileTextIcon className="size-4 shrink-0 text-muted-foreground" />
+                          {doc.filename}
+                        </span>
+                        <span className="text-muted-foreground text-xs">
+                          {t(
+                            doc.kind === "authorization_letter"
+                              ? "Authorization letter"
+                              : doc.kind === "nda"
+                                ? "NDA"
+                                : "Statement of Work",
+                          )}
+                          {" · "}
+                          {new Date(doc.uploaded_at).toLocaleDateString()}
+                          {doc.note ? ` · ${doc.note}` : ""}
+                        </span>
+                      </span>
+                      <span className="flex items-center gap-2">
+                        <Badge
+                          variant={
+                            doc.status === "approved"
+                              ? "outline"
+                              : doc.status === "rejected"
+                                ? "destructive"
+                                : "secondary"
+                          }
+                        >
+                          {t(doc.status)}
+                        </Badge>
+                        <Button
+                          size="icon"
+                          variant="ghost"
+                          title={t("Download")}
+                          onClick={() =>
+                            api.downloadDocument(doc.id, doc.filename).catch(() => toast.error(t("Download failed")))
+                          }
+                        >
+                          <DownloadIcon className="size-4" />
+                        </Button>
+                        <Button size="icon" variant="ghost" title={t("Delete")} onClick={() => removeDocument(doc)}>
+                          <Trash2Icon className="size-4" />
+                        </Button>
+                      </span>
+                    </div>
+                  ))
+                )}
+              </div>
             </CardContent>
           </Card>
 
