@@ -212,6 +212,8 @@ func New(ctx context.Context, m *Manager, skillDir string, dataDir string, keyDi
 	}
 	s.initSetupToken()
 	s.loadPasswordVersion()
+	go s.seedTemplates()
+	go s.runScheduleLoop()
 	s.initSideQuestions()
 	// Circuit-breaker thresholds/cooldowns are hot parameters on the failure path; push the global retry policy to the Registry once at startup,
 	// and again on every policy save (saveLLMRetryPolicy).
@@ -801,6 +803,21 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/documents/{id}/file", s.downloadDocument)
 	mux.HandleFunc("POST /api/documents/{id}/review", s.reviewDocument)
 	mux.HandleFunc("DELETE /api/documents/{id}", s.deleteDocument)
+	mux.HandleFunc("GET /api/portal/tasks", s.listPortalTasks)
+	mux.HandleFunc("POST /api/portal/tasks", s.createPortalTask)
+	mux.HandleFunc("POST /api/portal/tasks/approve-batch", s.approveTasksBatch)
+	mux.HandleFunc("GET /api/portal/tasks/{id}", s.getPortalTask)
+	mux.HandleFunc("POST /api/tasks/{id}/approval", s.decideTaskApproval)
+	mux.HandleFunc("GET /api/prompt-templates", s.listTemplates)
+	mux.HandleFunc("POST /api/prompt-templates", s.createTemplate)
+	mux.HandleFunc("POST /api/prompt-templates/{id}/activate", s.activateTemplate)
+	mux.HandleFunc("GET /api/portal/settings", s.getPortalSettings)
+	mux.HandleFunc("PUT /api/portal/settings", s.setPortalSettings)
+	mux.HandleFunc("GET /api/hosts/{id}/schedule", s.getHostSchedule)
+	mux.HandleFunc("PUT /api/hosts/{id}/schedule", s.putHostSchedule)
+	mux.HandleFunc("POST /api/portal/companies/{id}/kill", s.killCompany)
+	mux.HandleFunc("GET /api/portal/companies/{id}/footprint", s.companyFootprint)
+	mux.HandleFunc("GET /api/hosts/{id}/history", s.hostHistory)
 
 	mux.HandleFunc("GET /api/health", s.health)
 	mux.HandleFunc("GET /api/ready", s.ready)
@@ -1346,6 +1363,14 @@ func (s *Server) control(w http.ResponseWriter, r *http.Request) {
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeErr(w, 400, err.Error())
 		return
+	}
+	if req.Action == "resume" && r.URL.Query().Get("force") == "" {
+		// A portal draft waits for the operator decision even when someone presses
+		// start by hand.
+		if status, blocked := approvalBlocksRun(s.m.pg, t.ID); blocked {
+			writeErr(w, 409, "task is "+status+"; approve it first (or add ?force=1)")
+			return
+		}
 	}
 	if req.Action != "pause" && req.Action != "resume" {
 		writeErr(w, 400, "action must be pause|resume")

@@ -15,7 +15,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { t } from "@/i18n";
 import { api } from "@/lib/api";
-import type { CompanyDocument, CompanyHost, DocumentKind, PortalCompany } from "@/lib/types";
+import type { CompanyDocument, CompanyHost, DocumentKind, FootprintAccount, HostRun, PortalCompany } from "@/lib/types";
 
 // Host inventory for one client. Flat hostnames only: no wildcard, no scheme
 // required (the API normalizes and rejects wildcards).
@@ -37,14 +37,31 @@ export default function PortalCompanyDetailPage() {
   const [savingProfile, setSavingProfile] = React.useState(false);
   const [documents, setDocuments] = React.useState<CompanyDocument[]>([]);
   const [uploading, setUploading] = React.useState<DocumentKind | "">("");
+  const [submitting, setSubmitting] = React.useState(0);
+  const [history, setHistory] = React.useState<Record<number, HostRun[]>>({});
+  const [accounts, setAccounts] = React.useState<FootprintAccount[]>([]);
   const fileInputs = React.useRef<Record<string, HTMLInputElement | null>>({});
 
   const load = React.useCallback(() => {
     if (!companyId) return;
     setLoading(true);
-    Promise.all([api.portalCompanies(), api.companyHosts(companyId), api.companyDocuments(companyId)])
-      .then(([list, hostPage, docs]) => {
+    Promise.all([
+      api.portalCompanies(),
+      api.companyHosts(companyId),
+      api.companyDocuments(companyId),
+      api.companyFootprint(companyId).catch(() => []),
+    ])
+      .then(([list, hostPage, docs, footprint]) => {
         setDocuments(docs.documents);
+        setAccounts(footprint);
+        for (const h of hostPage.hosts) {
+          if (h.status === "active") {
+            api
+              .hostHistory(h.id)
+              .then((res) => setHistory((prev) => ({ ...prev, [h.id]: res.runs })))
+              .catch(() => undefined);
+          }
+        }
         const found = list.companies.find((c) => c.id === companyId) ?? null;
         setCompany(found);
         if (found) {
@@ -85,6 +102,29 @@ export default function PortalCompanyDetailPage() {
       load();
     } catch {
       toast.error(t("Could not retire the host"));
+    }
+  }
+
+  async function submitTask(host: CompanyHost) {
+    setSubmitting(host.id);
+    try {
+      await api.createPortalTask({ host_id: host.id });
+      toast.success(t("Task submitted for approval"));
+      load();
+    } catch {
+      toast.error(t("Could not submit (a live task may already exist for this host)"));
+    } finally {
+      setSubmitting(0);
+    }
+  }
+
+  async function killAll() {
+    try {
+      const res = await api.killCompany(companyId);
+      toast.success(t("{count} task(s) paused", { count: res.paused }));
+      load();
+    } catch {
+      toast.error(t("Could not stop the tasks"));
     }
   }
 
@@ -149,9 +189,14 @@ export default function PortalCompanyDetailPage() {
         <>
           <div>
             <h1 className="font-medium text-xl">{company?.name ?? t("Company")}</h1>
-            <p className="text-muted-foreground text-sm">
-              {t("{used} of {quota} hosts added this month", { used, quota })}
-            </p>
+            <div className="flex flex-wrap items-center gap-3">
+              <p className="text-muted-foreground text-sm">
+                {t("{used} of {quota} hosts added this month", { used, quota })}
+              </p>
+              <Button size="sm" variant="ghost" onClick={killAll}>
+                {t("Stop all tasks")}
+              </Button>
+            </div>
           </div>
 
           <Card>
@@ -192,6 +237,32 @@ export default function PortalCompanyDetailPage() {
                   {savingProfile ? t("Saving…") : t("Save profile")}
                 </Button>
               </form>
+            </CardContent>
+          </Card>
+
+          <Card>
+            <CardHeader>
+              <CardTitle className="text-sm">{t("Test accounts found")}</CardTitle>
+              <CardDescription>
+                {t("Accounts used by past runs; hand these to the client for cleanup.")}
+              </CardDescription>
+            </CardHeader>
+            <CardContent className="divide-y">
+              {accounts.length === 0 ? (
+                <p className="py-3 text-muted-foreground text-sm">{t("No account recorded yet")}</p>
+              ) : (
+                accounts.map((a) => (
+                  <div
+                    key={`${a.host}-${a.username}-${a.domain}`}
+                    className="flex items-center justify-between py-2 text-sm"
+                  >
+                    <span className="truncate font-mono">
+                      {a.username}@{a.domain}
+                    </span>
+                    <span className="text-muted-foreground text-xs">{a.host}</span>
+                  </div>
+                ))
+              )}
             </CardContent>
           </Card>
 
@@ -325,11 +396,39 @@ export default function PortalCompanyDetailPage() {
                   <p className="py-4 text-muted-foreground text-sm">{t("No active host")}</p>
                 ) : (
                   active.map((host) => (
-                    <div key={host.id} className="flex items-center justify-between gap-3 py-2 text-sm">
-                      <span className="truncate font-mono">{host.hostname}</span>
-                      <Button size="icon" variant="ghost" onClick={() => retire(host)} title={t("Retire")}>
-                        <Trash2Icon className="size-4" />
-                      </Button>
+                    <div key={host.id} className="flex flex-col gap-2 py-2 text-sm">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="truncate font-mono">{host.hostname}</span>
+                        <div className="flex items-center gap-2">
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            disabled={submitting === host.id}
+                            onClick={() => submitTask(host)}
+                          >
+                            {submitting === host.id ? t("Submitting…") : t("Submit task")}
+                          </Button>
+                          <Button size="icon" variant="ghost" onClick={() => retire(host)} title={t("Retire")}>
+                            <Trash2Icon className="size-4" />
+                          </Button>
+                        </div>
+                      </div>
+                      {(history[host.id] ?? []).length > 0 && (
+                        <div className="flex flex-col gap-1 rounded-md border border-dashed p-2 text-xs">
+                          {(history[host.id] ?? []).slice(0, 4).map((run) => (
+                            <Link
+                              key={run.id}
+                              href={`/portal/tasks/${run.id}`}
+                              className="flex items-center justify-between"
+                            >
+                              <span>{new Date(run.created_at).toLocaleDateString()}</span>
+                              <span className="text-muted-foreground">
+                                {run.approval_status} · {t("{count} findings", { count: run.findings })}
+                              </span>
+                            </Link>
+                          ))}
+                        </div>
+                      )}
                     </div>
                   ))
                 )}

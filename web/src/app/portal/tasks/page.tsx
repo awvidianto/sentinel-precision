@@ -10,18 +10,18 @@ import { Badge } from "@/components/ui/badge";
 import { Card, CardContent } from "@/components/ui/card";
 import { t } from "@/i18n";
 import { api } from "@/lib/api";
-import type { Task } from "@/lib/types";
+import type { PortalTaskRow } from "@/lib/types";
 
 export default function PortalTasksPage() {
-  const [tasks, setTasks] = React.useState<Task[]>([]);
+  const [tasks, setTasks] = React.useState<PortalTaskRow[]>([]);
   const [loading, setLoading] = React.useState(true);
   const [error, setError] = React.useState("");
 
   React.useEffect(() => {
     let alive = true;
     api
-      .tasks()
-      .then((r) => alive && setTasks(r.tasks))
+      .portalTasks()
+      .then((rows) => alive && setTasks(rows))
       .catch(() => alive && setError(t("Unable to load tasks")))
       .finally(() => alive && setLoading(false));
     return () => {
@@ -56,10 +56,18 @@ export default function PortalTasksPage() {
                   className="flex items-center justify-between gap-4 py-3 text-sm hover:opacity-80"
                 >
                   <span className="flex min-w-0 flex-col">
-                    <span className="truncate">{task.name || task.description}</span>
-                    <span className="truncate text-muted-foreground text-xs">{task.goal}</span>
+                    <span className="truncate">{task.name || task.hostname}</span>
+                    <span className="truncate text-muted-foreground text-xs">
+                      {task.company_name} · {task.hostname}
+                      {task.approval_status === "rejected" && task.rejected_reason ? ` · ${task.rejected_reason}` : ""}
+                    </span>
                   </span>
-                  <Badge variant="secondary">{task.status}</Badge>
+                  <span className="flex items-center gap-2">
+                    <Badge variant={task.approval_status === "approved" ? "outline" : "secondary"}>
+                      {task.approval_status}
+                    </Badge>
+                    <Badge variant="secondary">{task.status}</Badge>
+                  </span>
                 </Link>
               ))
             )}

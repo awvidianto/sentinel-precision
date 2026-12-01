@@ -1459,7 +1459,6 @@ export type TaskCredential = TaskCredentialInput & {
   updated_at: string;
 };
 
-
 export interface AssetInterceptRule {
   id: number;
   enabled: boolean;
@@ -1957,4 +1956,59 @@ export interface CompanyDocument {
   uploaded_at: string;
   reviewed_by: string;
   reviewed_at?: string;
+}
+
+export interface PortalTaskRow {
+  id: string;
+  name: string;
+  status: string;
+  approval_status: "none" | "pending" | "approved" | "rejected";
+  rejected_reason?: string;
+  hostname?: string;
+  company_name?: string;
+  created_by?: string;
+  approved_by?: string;
+  created_at: string;
+  prompt_snapshot?: string;
+}
+
+export interface HostRun {
+  id: string;
+  status: string;
+  approval_status: string;
+  created_at: string;
+  completed_at: string;
+  findings: number;
+  breaker_note: string;
+}
+
+export interface HostSchedule {
+  id: number;
+  host_id: number;
+  weekday: number;
+  window_start: string;
+  window_end: string;
+  timebox: string;
+  rate_rps: number;
+  enabled: boolean;
+  last_run_at: string;
+}
+
+export interface PromptTemplate {
+  id: number;
+  nkey: string;
+  engagement: string;
+  version: number;
+  body: string;
+  active: boolean;
+  updated_by: string;
+  created_at: string;
+}
+
+export interface FootprintAccount {
+  host: string;
+  username: string;
+  domain: string;
+  first_seen: string;
+  last_task: string;
 }
