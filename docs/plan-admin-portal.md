@@ -1,6 +1,6 @@
 # Plan: Portal Admin — Pentest sebagai Layanan Mingguan
 
-Status: **draft, menunggu approval operator**
+Status: **disetujui; F0-F7 selesai, F8 berjalan**
 Branch: `feat/admin-portal` (dibuat dari `origin/main` @ `44f0b43`)
 Repo: `awvidianto/sentinel-precision`
 
@@ -170,14 +170,14 @@ Kredensial disimpan per host (`host_accounts`) sehingga tidak ada registrasi ula
 
 | Fase | Isi | Kriteria selesai |
 |---|---|---|
-| F0 | Dokumen plan ini + seed template per-host | Plan disetujui, template ter-seed |
-| F1 | `users`/role, login multi-user, shell `/portal`, `requireRole` | Admin tidak bisa memanggil API terlarang; operator tetap utuh |
-| F2 | Company `is_client` + profil + inventaris host + kuota 5 aktif | Admin hanya melihat company client; host tervalidasi tanpa wildcard |
-| F3 | Dokumen TA/NDA/SoW, upload privat, review operator | Unggah/tinjau jalan tanpa memblokir run |
-| F4 | Template berversi + pipeline prompt + setting profil LLM | Fallback deterministik terbukti; snapshot tersimpan |
-| F5 | Approval, batch approve, gate run, audit write | Task tak bisa jalan tanpa `approved` |
-| F6 | Jadwal mingguan, reuse akun, ledger footprint, circuit breaker, kill switch | Run mingguan otomatis jadi draft; breaker menghentikan badai request |
-| F7 | Report read-only + histori mingguan | Admin bisa membaca, tidak bisa mengubah |
+| F0 ✅ | Dokumen plan ini + seed template per-host | Plan disetujui, template ter-seed |
+| F1 ✅ | `users`/role, login multi-user, shell `/portal`, `requireRole` | Admin tidak bisa memanggil API terlarang; operator tetap utuh |
+| F2 ✅ | Company `is_client` + profil + inventaris host + kuota 5 aktif | Admin hanya melihat company client; host tervalidasi tanpa wildcard |
+| F3 ✅ | Dokumen TA/NDA/SoW, upload privat, review operator | Unggah/tinjau jalan tanpa memblokir run |
+| F4 ✅ | Template berversi + pipeline prompt + setting profil LLM | Fallback deterministik terbukti; snapshot tersimpan |
+| F5 ✅ | Approval, batch approve, gate run, audit write | Task tak bisa jalan tanpa `approved` |
+| F6 ✅ | Jadwal mingguan, reuse akun, ledger footprint, circuit breaker, kill switch | Run mingguan otomatis jadi draft; breaker menghentikan badai request |
+| F7 ✅ | Report read-only + histori mingguan | Admin bisa membaca, tidak bisa mengubah |
 | F8 | Tes role + e2e, dokumentasi, hardening | Uji negatif per peran lolos |
 
 Urutan wajib; tiap fase dapat di-merge sendiri. F0–F1 tidak menyentuh `main`.

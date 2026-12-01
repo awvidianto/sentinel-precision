@@ -39,6 +39,7 @@ type Task struct {
 	LLMRotate     bool       `json:"llm_rotate"`
 	SourceTaskIDs []int64    `json:"source_task_ids,omitempty"`
 	CompanyIDs    []int64    `json:"company_ids,omitempty"`
+	CompanyHostID *int64     `json:"company_host_id,omitempty"`
 	ParentRef     string     `json:"parent_ref,omitempty"` // parent task id (recorded by orchestration spawn; empty=top level)
 	CreatedAt     time.Time  `json:"created_at"`
 	CompletedAt   *time.Time `json:"completed_at,omitempty"` // when it entered a terminal state (done/failed/timeout); nil for non-terminal
@@ -267,7 +268,7 @@ VALUES ($1, 'fact', $2, 0, 'origin', 'system')`, expID, string(originPayload)); 
 	if err := tx.QueryRow(`
 INSERT INTO tasks(name, category_id, description, goal, exploration_id, llm_profile_id, active_llm_profile_id, timeout_seconds, plan_heartbeat_seconds, plan_quiet_mode, coverage_enabled, llm_rotate, target_gate, paused, company_host_id)
 VALUES ($1,$2,$3,$4,$5,$6,$6,$7,$8,$9,$10,$11,$12,$13,$14)
-RETURNING id, status, paused, created_at`, opts.Name, opts.CategoryID, description, goal, expID, active, opts.TimeoutSeconds, opts.PlanHeartbeatSeconds, quietMode, coverageEnabled, rotate, t.TargetGate, opts.Paused != nil && *opts.Paused, opts.CompanyHostID).Scan(&t.ID, &t.Status, &t.Paused, &t.CreatedAt); err != nil {
+RETURNING id, status, paused, created_at, company_host_id`, opts.Name, opts.CategoryID, description, goal, expID, active, opts.TimeoutSeconds, opts.PlanHeartbeatSeconds, quietMode, coverageEnabled, rotate, t.TargetGate, opts.Paused != nil && *opts.Paused, opts.CompanyHostID).Scan(&t.ID, &t.Status, &t.Paused, &t.CreatedAt, &t.CompanyHostID); err != nil {
 		return nil, err
 	}
 	if err := insertTaskRelations(tx, t.ID, opts.SourceTaskIDs); err != nil {

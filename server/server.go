@@ -1271,9 +1271,16 @@ func (s *Server) listTasks(w http.ResponseWriter, r *http.Request) {
 	// non-numeric id, or one no task is scoped to, returns an empty list.
 	companyParam := strings.TrimSpace(r.URL.Query().Get("company"))
 	companyID, companyErr := strconv.ParseInt(companyParam, 10, 64)
+	// Zero actor (direct handler call) counts as operator.
+	adminView := actorFrom(r).Role == db.RoleAdmin
 	dtos := make([]TaskDTO, 0, len(list))
 	for _, t := range list {
 		if companyParam != "" && (companyErr != nil || !slices.Contains(t.lifecycleSnapshot().CompanyIDs, companyID)) {
+			continue
+		}
+		// The portal only ever creates host tasks; console-only tasks are operator
+		// material and would otherwise clutter the admin's list.
+		if adminView && t.CompanyHostID == nil {
 			continue
 		}
 		dto := taskDTO(t, s.resolvedTaskStatus(t))
