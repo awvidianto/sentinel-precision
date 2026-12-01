@@ -1901,3 +1901,13 @@ export interface ChatBridge {
   status: ChatBridgeStatus;
   updated_at?: string;
 }
+
+// ---- Portal accounts (operator-managed) ----
+export interface PortalUser {
+  id: number;
+  username: string;
+  role: "operator" | "admin";
+  disabled: boolean;
+  created_by: string;
+  created_at: string;
+}

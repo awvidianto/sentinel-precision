@@ -115,6 +115,7 @@ import type {
   TrafficHost,
   TrafficReplayRequest,
   TrafficReplayResult,
+  PortalUser,
   TrafficResp,
   TrafficStreamDirection,
   TrafficStreamPage,
@@ -287,11 +288,13 @@ export const api = {
 
   // ---- auth ----
   authStatus: () => get<{ initialized: boolean }>("/auth/status"),
-  login: (username: string, password: string) => post<{ token: string }>("/auth/login", { username, password }),
+  login: (username: string, password: string) =>
+    post<{ token: string; username?: string; role?: string }>("/auth/login", { username, password }),
+  me: () => get<{ username: string; role: string }>("/auth/me"),
   initPassword: (password: string, setupToken: string) =>
     post<{ token: string }>("/auth/init", { password, setup_token: setupToken }),
   changePassword: (oldPassword: string, newPassword: string) =>
-    post<{ ok: boolean }>("/auth/change-password", { old_password: oldPassword, new_password: newPassword }),
+    post<{ ok: boolean; token?: string }>("/auth/change-password", { old_password: oldPassword, new_password: newPassword }),
 
   // ---- tasks ----
   tasks: (companyId: number | null = null) =>
@@ -574,6 +577,15 @@ export const api = {
   detachTaskAsset: (taskId: string, assetId: number) => del<{ detached: number }>(`/tasks/${taskId}/assets/${assetId}`),
   taskIntentAssets: (taskId: string) =>
     get<{ assets: IntentAsset[] }>(`/tasks/${taskId}/intent-assets`).then((r) => arr(r.assets)),
+
+  // ---- portal accounts (operator only) ----
+  portalUsers: () => get<{ users: PortalUser[] }>("/users").then((r) => arr(r.users)),
+  createPortalUser: (input: { username: string; password: string; role?: string }) =>
+    post<PortalUser>("/users", input),
+  setPortalUserDisabled: (id: number, disabled: boolean) => patch<PortalUser>(`/users/${id}`, { disabled }),
+  setPortalUserPassword: (id: number, newPassword: string) =>
+    post<{ ok: boolean }>(`/users/${id}/password`, { new_password: newPassword }),
+  deletePortalUser: (id: number) => del<{ deleted: boolean }>(`/users/${id}`),
 
   // ---- companies (company + asset scope; the single source of ownership) ----
   companies: () => get<Company[]>("/companies").then(arr),
