@@ -52,6 +52,7 @@ type Server struct {
 	ctx    context.Context
 
 	skillDir string // root directory for skill subdirectories
+	docDir   string // portal document store, outside the browsable workspace
 	jwtKey   []byte // HS256 signing key loaded from / generated into keyDir/jwt.key
 
 	scrubSecrets bool // drop SENTINEL_PRECISION_PG_DSN and the API keys from the environment once read (binary only)
@@ -198,7 +199,7 @@ func New(ctx context.Context, m *Manager, skillDir string, dataDir string, keyDi
 	if err != nil {
 		log.Fatalf("[auth] JWT key: %v", err)
 	}
-	s := &Server{m: m, engine: NewEngine(m), ctx: ctx, skillDir: skillDir, jwtKey: key, chatBusy: map[string]bool{},
+	s := &Server{m: m, engine: NewEngine(m), ctx: ctx, skillDir: skillDir, docDir: filepath.Join(keyDir, "portal-docs"), jwtKey: key, chatBusy: map[string]bool{},
 		chatCancel: map[string]context.CancelCauseFunc{}, triggerQ: map[string][]triggeredRun{},
 		triggerActive: map[string]int{}, triggerCfg: map[string]triggerBehavior{},
 		profChatAgents: map[int64]*agent.ChatAgent{},
@@ -330,6 +331,9 @@ func New(ctx context.Context, m *Manager, skillDir string, dataDir string, keyDi
 	go s.reconcileConcurrency()
 	s.startTaskArchiveWorker()
 	s.wireInterceptReviewer() // LLM fallback approval: commands that hit no interception rule go to the model for judgment
+	// Background portal loops start last, once every field above is initialised.
+	go s.seedTemplates()
+	go s.runScheduleLoop(ctx)
 	return s
 }
 
@@ -778,6 +782,43 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/auth/init", s.authInit)
 	mux.HandleFunc("POST /api/auth/login", s.authLogin)
 	mux.HandleFunc("POST /api/auth/change-password", s.authChangePassword)
+	mux.HandleFunc("GET /api/auth/me", s.authMe)
+
+	// Portal account management (operator only; the admin allowlist in roles.go
+	// does not cover these paths).
+	mux.HandleFunc("GET /api/users", s.listUsers)
+	mux.HandleFunc("POST /api/users", s.createUser)
+	mux.HandleFunc("PATCH /api/users/{id}", s.updateUser)
+	mux.HandleFunc("POST /api/users/{id}/password", s.setUserPassword)
+	mux.HandleFunc("DELETE /api/users/{id}", s.deleteUser)
+
+	// Portal: client companies, their host inventory and the monthly quota.
+	mux.HandleFunc("GET /api/portal/companies", s.listPortalCompanies)
+	mux.HandleFunc("GET /api/companies/{id}/hosts", s.listCompanyHosts)
+	mux.HandleFunc("POST /api/companies/{id}/hosts", s.createCompanyHost)
+	mux.HandleFunc("DELETE /api/hosts/{id}", s.retireHost)
+	mux.HandleFunc("PATCH /api/companies/{id}/profile", s.updateCompanyProfile)
+	mux.HandleFunc("POST /api/companies/{id}/client", s.setCompanyClient)
+	mux.HandleFunc("GET /api/companies/{id}/documents", s.listCompanyDocuments)
+	mux.HandleFunc("POST /api/companies/{id}/documents", s.uploadCompanyDocument)
+	mux.HandleFunc("GET /api/documents/{id}/file", s.downloadDocument)
+	mux.HandleFunc("POST /api/documents/{id}/review", s.reviewDocument)
+	mux.HandleFunc("DELETE /api/documents/{id}", s.deleteDocument)
+	mux.HandleFunc("GET /api/portal/tasks", s.listPortalTasks)
+	mux.HandleFunc("POST /api/portal/tasks", s.createPortalTask)
+	mux.HandleFunc("POST /api/portal/tasks/approve-batch", s.approveTasksBatch)
+	mux.HandleFunc("GET /api/portal/tasks/{id}", s.getPortalTask)
+	mux.HandleFunc("POST /api/tasks/{id}/approval", s.decideTaskApproval)
+	mux.HandleFunc("GET /api/prompt-templates", s.listTemplates)
+	mux.HandleFunc("POST /api/prompt-templates", s.createTemplate)
+	mux.HandleFunc("POST /api/prompt-templates/{id}/activate", s.activateTemplate)
+	mux.HandleFunc("GET /api/portal/settings", s.getPortalSettings)
+	mux.HandleFunc("PUT /api/portal/settings", s.setPortalSettings)
+	mux.HandleFunc("GET /api/hosts/{id}/schedule", s.getHostSchedule)
+	mux.HandleFunc("PUT /api/hosts/{id}/schedule", s.putHostSchedule)
+	mux.HandleFunc("POST /api/portal/companies/{id}/kill", s.killCompany)
+	mux.HandleFunc("GET /api/portal/companies/{id}/footprint", s.companyFootprint)
+	mux.HandleFunc("GET /api/hosts/{id}/history", s.hostHistory)
 
 	mux.HandleFunc("GET /api/health", s.health)
 	mux.HandleFunc("GET /api/ready", s.ready)
@@ -1231,9 +1272,16 @@ func (s *Server) listTasks(w http.ResponseWriter, r *http.Request) {
 	// non-numeric id, or one no task is scoped to, returns an empty list.
 	companyParam := strings.TrimSpace(r.URL.Query().Get("company"))
 	companyID, companyErr := strconv.ParseInt(companyParam, 10, 64)
+	// Zero actor (direct handler call) counts as operator.
+	adminView := actorFrom(r).Role == db.RoleAdmin
 	dtos := make([]TaskDTO, 0, len(list))
 	for _, t := range list {
 		if companyParam != "" && (companyErr != nil || !slices.Contains(t.lifecycleSnapshot().CompanyIDs, companyID)) {
+			continue
+		}
+		// The portal only ever creates host tasks; console-only tasks are operator
+		// material and would otherwise clutter the admin's list.
+		if adminView && t.CompanyHostID == nil {
 			continue
 		}
 		dto := taskDTO(t, s.resolvedTaskStatus(t))
@@ -1323,6 +1371,14 @@ func (s *Server) control(w http.ResponseWriter, r *http.Request) {
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeErr(w, 400, err.Error())
 		return
+	}
+	if req.Action == "resume" && r.URL.Query().Get("force") == "" {
+		// A portal draft waits for the operator decision even when someone presses
+		// start by hand.
+		if status, blocked := approvalBlocksRun(s.m.pg, t.ID); blocked {
+			writeErr(w, 409, "task is "+status+"; approve it first (or add ?force=1)")
+			return
+		}
 	}
 	if req.Action != "pause" && req.Action != "resume" {
 		writeErr(w, 400, "action must be pause|resume")

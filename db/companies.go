@@ -22,6 +22,7 @@ type Company struct {
 	Logo      *string `json:"logo,omitempty"`
 	CreatedAt string  `json:"created_at"`
 	UpdatedAt string  `json:"updated_at"`
+	IsClient  bool    `json:"is_client"`
 }
 
 // CompanyWithScope extends Company with its scope rules and asset count.
@@ -176,9 +177,9 @@ RETURNING id`, name, nkey, logoVal).Scan(&id); err != nil {
 func (s *CompanyStore) GetCompany(id int64) (*Company, error) {
 	c := &Company{}
 	err := s.db.QueryRow(`
-SELECT id, name, nkey, logo, created_at::text, updated_at::text
+SELECT id, name, nkey, logo, created_at::text, updated_at::text, is_client
 FROM companies WHERE id = $1`, id).Scan(
-		&c.ID, &c.Name, &c.NKey, &c.Logo, &c.CreatedAt, &c.UpdatedAt)
+		&c.ID, &c.Name, &c.NKey, &c.Logo, &c.CreatedAt, &c.UpdatedAt, &c.IsClient)
 	if err == sql.ErrNoRows {
 		return nil, nil
 	}
@@ -261,7 +262,7 @@ func (s *CompanyStore) DeleteCompanyWithAssets(id int64, deleteAssets bool) (ass
 // ListCompanies returns all companies with scope and asset count.
 func (s *CompanyStore) ListCompanies() ([]*CompanyWithScope, error) {
 	rows, err := s.db.Query(`
-SELECT c.id, c.name, c.nkey, c.logo, c.created_at::text, c.updated_at::text,
+SELECT c.id, c.name, c.nkey, c.logo, c.created_at::text, c.updated_at::text, c.is_client,
        COUNT(DISTINCT a.id) AS asset_count
 FROM companies c
 LEFT JOIN assets a ON a.company_id = c.id
@@ -276,7 +277,7 @@ ORDER BY c.name`)
 	for rows.Next() {
 		cws := &CompanyWithScope{}
 		if err := rows.Scan(&cws.ID, &cws.Name, &cws.NKey, &cws.Logo,
-			&cws.CreatedAt, &cws.UpdatedAt, &cws.AssetCount); err != nil {
+			&cws.CreatedAt, &cws.UpdatedAt, &cws.IsClient, &cws.AssetCount); err != nil {
 			return nil, err
 		}
 		out = append(out, cws)

@@ -35,6 +35,11 @@ export default function Layout({ children }: Readonly<{ children: ReactNode }>) 
   const [authed, setAuthed] = React.useState(false);
   React.useEffect(() => {
     if (auth.getToken()) {
+      // Portal accounts have their own, much smaller shell.
+      if (auth.getCurrentUser()?.role === "admin") {
+        window.location.replace("/portal");
+        return;
+      }
       setAuthed(true);
     } else {
       // When the client-side guard sees a logged-out state, the cookie must be cleared too: otherwise proxy.ts, going

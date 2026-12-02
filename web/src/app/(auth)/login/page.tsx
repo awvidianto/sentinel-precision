@@ -17,6 +17,7 @@ import { auth } from "@/lib/auth";
 
 export default function LoginPage() {
   const router = useRouter();
+  const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
@@ -48,7 +49,8 @@ export default function LoginPage() {
       // localStorage may still hold credentials while the cookie is gone. Sync first, then start a fresh request,
       // so a server-side guard or route cache cannot bounce the redirect back to the login page still in its checking state.
       auth.setToken(token);
-      window.location.replace("/function/tasks");
+      const user = auth.getCurrentUser();
+      window.location.replace(user?.role === "admin" ? "/portal" : "/function/tasks");
       return;
     }
     api
@@ -69,9 +71,9 @@ export default function LoginPage() {
     setLoading(true);
     setError("");
     try {
-      const { token } = await api.login("Sentinel Precision", password);
+      const { token, role } = await api.login(username, password);
       auth.setToken(token);
-      window.location.replace("/function/tasks");
+      window.location.replace(role === "admin" ? "/portal" : "/function/tasks");
     } catch {
       setError(t("Incorrect username or password"));
     } finally {
@@ -119,7 +121,13 @@ export default function LoginPage() {
           <form onSubmit={handleSubmit} className="flex flex-col gap-4">
             <div className="space-y-1.5">
               <Label htmlFor="username">{t("Username")}</Label>
-              <Input id="username" value="Sentinel Precision" readOnly className="bg-muted text-muted-foreground" />
+              <Input
+                id="username"
+                value={username}
+                onChange={(e) => setUsername(e.target.value)}
+                placeholder="operator"
+                autoComplete="username"
+              />
             </div>
             <div className="space-y-1.5">
               <Label htmlFor="password">{t("Password")}</Label>

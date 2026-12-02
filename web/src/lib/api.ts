@@ -17,8 +17,6 @@ import type {
   Asset,
   AssetInterceptRule,
   AssetInterceptRuleInput,
-  TaskCredential,
-  TaskCredentialInput,
   Audit,
   BatchCategoryItem,
   BatchControlItem,
@@ -27,6 +25,9 @@ import type {
   ChatBridgeIdentity,
   CommandRecord,
   Company,
+  CompanyDocument,
+  CompanyHost,
+  CompanyProfileInput,
   CompanyScopeMutation,
   CompanyScopeRule,
   Conversation,
@@ -36,6 +37,7 @@ import type {
   DailyTokenBucket,
   DeleteTaskOptions,
   DeleteTaskResult,
+  DocumentKind,
   Edge,
   EvidenceBodyPreview,
   ExplorationNodePage,
@@ -45,13 +47,16 @@ import type {
   FindingDeepenResponse,
   FindingGroupsPage,
   FindingQuery,
-  FindingRetest,
   FindingReportState,
+  FindingRetest,
   FindingStats,
   FindingStatus,
   FindingsPage,
   FindingTraffic,
   FindingTrafficDetail,
+  FootprintAccount,
+  HostRun,
+  HostSchedule,
   IntentAsset,
   InterceptApprovalFilter,
   InterceptApprovalRow,
@@ -75,6 +80,10 @@ import type {
   NotificationDelivery,
   NotificationFilter,
   NotificationMeta,
+  PortalCompany,
+  PortalTaskRow,
+  PortalUser,
+  PromptTemplate,
   PromptVar,
   PromptVersion,
   SessionTokenUsage,
@@ -98,6 +107,8 @@ import type {
   TaskAssetScopeMutation,
   TaskCategory,
   TaskConstraint,
+  TaskCredential,
+  TaskCredentialInput,
   TaskGoal,
   TaskLLMResolutions,
   TaskNode,
@@ -149,7 +160,7 @@ export async function http<T>(path: string, init?: RequestInit): Promise<T> {
   const r = await fetch(`/api${path}`, {
     ...init,
     headers: {
-      ...(init?.body ? { "Content-Type": "application/json" } : {}),
+      ...(init?.body && !(init.body instanceof FormData) ? { "Content-Type": "application/json" } : {}),
       ...(token ? { Authorization: `Bearer ${token}` } : {}),
       ...(init?.headers as Record<string, string> | undefined),
     },
@@ -241,6 +252,7 @@ const put = <T>(p: string, body?: unknown) =>
   http<T>(p, { method: "PUT", body: body ? JSON.stringify(body) : undefined });
 const patch = <T>(p: string, body?: unknown) =>
   http<T>(p, { method: "PATCH", body: body ? JSON.stringify(body) : undefined });
+const postForm = <T>(p: string, body: FormData) => http<T>(p, { method: "POST", body });
 const del = <T>(p: string, body?: unknown) =>
   http<T>(p, { method: "DELETE", body: body ? JSON.stringify(body) : undefined });
 
@@ -287,11 +299,16 @@ export const api = {
 
   // ---- auth ----
   authStatus: () => get<{ initialized: boolean }>("/auth/status"),
-  login: (username: string, password: string) => post<{ token: string }>("/auth/login", { username, password }),
+  login: (username: string, password: string) =>
+    post<{ token: string; username?: string; role?: string }>("/auth/login", { username, password }),
+  me: () => get<{ username: string; role: string }>("/auth/me"),
   initPassword: (password: string, setupToken: string) =>
     post<{ token: string }>("/auth/init", { password, setup_token: setupToken }),
   changePassword: (oldPassword: string, newPassword: string) =>
-    post<{ ok: boolean }>("/auth/change-password", { old_password: oldPassword, new_password: newPassword }),
+    post<{ ok: boolean; token?: string }>("/auth/change-password", {
+      old_password: oldPassword,
+      new_password: newPassword,
+    }),
 
   // ---- tasks ----
   tasks: (companyId: number | null = null) =>
@@ -575,6 +592,87 @@ export const api = {
   taskIntentAssets: (taskId: string) =>
     get<{ assets: IntentAsset[] }>(`/tasks/${taskId}/intent-assets`).then((r) => arr(r.assets)),
 
+  // ---- portal accounts (operator only) ----
+  portalUsers: () => get<{ users: PortalUser[] }>("/users").then((r) => arr(r.users)),
+  createPortalUser: (input: { username: string; password: string; role?: string }) => post<PortalUser>("/users", input),
+  setPortalUserDisabled: (id: number, disabled: boolean) => patch<PortalUser>(`/users/${id}`, { disabled }),
+  setPortalUserPassword: (id: number, newPassword: string) =>
+    post<{ ok: boolean }>(`/users/${id}/password`, { new_password: newPassword }),
+  deletePortalUser: (id: number) => del<{ deleted: boolean }>(`/users/${id}`),
+
+  // ---- portal companies + hosts ----
+  portalCompanies: () => get<{ companies: PortalCompany[]; quota: number }>("/portal/companies"),
+  updateCompanyProfile: (id: number, profile: CompanyProfileInput) =>
+    patch<PortalCompany>(`/companies/${id}/profile`, profile),
+  setCompanyClient: (id: number, isClient: boolean) =>
+    post<{ ok: boolean }>(`/companies/${id}/client`, { is_client: isClient }),
+  companyHosts: (id: number) =>
+    get<{ hosts: CompanyHost[]; month: string; used: number; quota: number; over_quota: boolean }>(
+      `/companies/${id}/hosts`,
+    ),
+  createCompanyHost: (id: number, hostname: string) =>
+    post<{ host: CompanyHost; used: number; quota: number; over_quota: boolean }>(`/companies/${id}/hosts`, {
+      hostname,
+    }),
+  retireHost: (hostId: number) => del<{ retired: boolean }>(`/hosts/${hostId}`),
+
+  // ---- portal task drafts, approval, schedules, templates ----
+  portalTasks: () => get<{ tasks: PortalTaskRow[] }>("/portal/tasks").then((r) => arr(r.tasks)),
+  portalTask: (id: string) => get<PortalTaskRow>(`/portal/tasks/${id}`),
+  createPortalTask: (input: {
+    host_id: number;
+    auth_ref?: string;
+    auth_date?: string;
+    rate?: string;
+    timebox?: string;
+  }) => post<{ id: string; hostname: string; approval_status: string }>("/portal/tasks", input),
+  decideTask: (id: string, decision: "approve" | "reject", reason = "") =>
+    post<{ approval_status: string }>(`/tasks/${id}/approval`, { decision, reason }),
+  approveCompanyTasks: (companyId: number) =>
+    post<{ approved: number; failed: number; total: number }>("/portal/tasks/approve-batch", { company_id: companyId }),
+  killCompany: (companyId: number) => post<{ paused: number }>(`/portal/companies/${companyId}/kill`),
+  hostHistory: (hostId: number) => get<{ host: string; runs: HostRun[] }>(`/hosts/${hostId}/history`),
+  hostSchedule: (hostId: number) => get<{ schedule: HostSchedule }>(`/hosts/${hostId}/schedule`),
+  setHostSchedule: (hostId: number, input: Partial<HostSchedule>) =>
+    put<{ schedule: HostSchedule }>(`/hosts/${hostId}/schedule`, input),
+  promptTemplates: () => get<{ templates: PromptTemplate[]; seed_key: string }>("/prompt-templates"),
+  createPromptTemplate: (input: { nkey: string; engagement?: string; body: string }) =>
+    post<PromptTemplate>("/prompt-templates", input),
+  activatePromptTemplate: (id: number) => post<{ ok: boolean }>(`/prompt-templates/${id}/activate`),
+  portalSettings: () =>
+    get<{ prompt_profile_id: number; prompt_profile_name: string; prompt_profile_model: string }>("/portal/settings"),
+  setPortalSettings: (promptProfileId: number) =>
+    put<{ ok: boolean }>("/portal/settings", { prompt_profile_id: promptProfileId }),
+  companyFootprint: (companyId: number) =>
+    get<{ accounts: FootprintAccount[] }>(`/portal/companies/${companyId}/footprint`).then((r) => arr(r.accounts)),
+
+  // ---- company documents (TA / NDA / SoW) ----
+  companyDocuments: (companyId: number) =>
+    get<{ documents: CompanyDocument[]; kinds: DocumentKind[] }>(`/companies/${companyId}/documents`),
+  uploadCompanyDocument: (companyId: number, kind: DocumentKind, file: File) => {
+    const form = new FormData();
+    form.append("file", file);
+    return postForm<CompanyDocument>(`/companies/${companyId}/documents?kind=${kind}`, form);
+  },
+  deleteDocument: (id: number) => del<{ deleted: boolean }>(`/documents/${id}`),
+  reviewDocument: (id: number, status: "approved" | "rejected", note = "") =>
+    post<CompanyDocument>(`/documents/${id}/review`, { status, note }),
+  // The file endpoint needs the bearer token, so it is fetched and saved client-side.
+  downloadDocument: async (id: number, filename: string) => {
+    const token = getToken();
+    const res = await fetch(`/api/documents/${id}/file`, {
+      headers: token ? { Authorization: `Bearer ${token}` } : {},
+    });
+    if (!res.ok) throw new Error(`download failed: ${res.status}`);
+    const blob = await res.blob();
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = filename;
+    a.click();
+    URL.revokeObjectURL(url);
+  },
+
   // ---- companies (company + asset scope; the single source of ownership) ----
   companies: () => get<Company[]>("/companies").then(arr),
   createCompany: (name: string, scope: CompanyScopeRule[]) =>
@@ -754,7 +852,13 @@ export const api = {
   // Save a vulnerability's name/class/severity in one call (inline edit in the findings list); only present fields are sent.
   updateFinding: (
     id: string,
-    fields: { name?: string; vulnclass?: string; severity?: Severity; status?: FindingStatus; report_state?: FindingReportState },
+    fields: {
+      name?: string;
+      vulnclass?: string;
+      severity?: Severity;
+      status?: FindingStatus;
+      report_state?: FindingReportState;
+    },
   ) => patch<Finding>(`/exploration/findings/${id}`, fields),
   // Delete a vulnerability: removes the findings record + the source exploration node (gone from the findings list, the task findings tab, and the exploration graph together).
   deleteFinding: (id: string) => del<{ deleted: boolean; id: number }>(`/exploration/findings/${id}`),
@@ -1025,8 +1129,7 @@ export const api = {
   // Channels are multi-instance resources (several bots of the same kind, each with its own
   // filter rules), so they form their own group instead of the flat settings key/value store.
   notifyMeta: () => get<NotificationMeta>(`/notify/meta`),
-  notifyChannels: () =>
-    get<{ channels: NotificationChannel[] }>(`/notify/channels`).then((r) => arr(r.channels)),
+  notifyChannels: () => get<{ channels: NotificationChannel[] }>(`/notify/channels`).then((r) => arr(r.channels)),
   notifyCreateChannel: (payload: {
     name: string;
     kind: string;
@@ -1074,7 +1177,9 @@ export const api = {
   ) => put<ChatBridge>(`/chat-bridges/${encodeURIComponent(kind)}`, payload),
   // Asks the chat app which bot the stored token belongs to; sends no message.
   chatBridgeTest: (kind: string) =>
-    post<{ ok: boolean; bot: ChatBridgeIdentity; latency_ms: number }>(`/chat-bridges/${encodeURIComponent(kind)}/test`),
+    post<{ ok: boolean; bot: ChatBridgeIdentity; latency_ms: number }>(
+      `/chat-bridges/${encodeURIComponent(kind)}/test`,
+    ),
   report: async (task?: string) => {
     if (MOCK) return mockReport(task);
     const token = getToken();
@@ -1327,8 +1432,12 @@ export const api = {
     t: Pick<Tool, "description" | "schema" | "agents" | "enabled" | "kind" | "exec" | "deferred">,
   ) => put<{ ok: boolean }>(`/tools/custom/${key}`, t),
   deleteCustomTool: (key: string) => del<{ deleted: string }>(`/tools/custom/${key}`),
-  testCustomTool: (body: { key?: string; kind: string; exec: Record<string, unknown>; params: Record<string, unknown> }) =>
-    post<{ output: string; is_error: boolean }>("/tools/custom/test", body),
+  testCustomTool: (body: {
+    key?: string;
+    kind: string;
+    exec: Record<string, unknown>;
+    params: Record<string, unknown>;
+  }) => post<{ output: string; is_error: boolean }>("/tools/custom/test", body),
   detectPython: () => post<{ python_interpreter: string }>("/settings/python/detect", {}),
 
   // ---- mcp ----

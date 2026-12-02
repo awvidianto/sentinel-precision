@@ -4,6 +4,7 @@ import (
 	"crypto/rand"
 	"crypto/subtle"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"io"
 	"log"
@@ -21,6 +22,7 @@ import (
 	"golang.org/x/crypto/bcrypt"
 
 	"github.com/awvidianto/sentinel-precision/config"
+	"github.com/awvidianto/sentinel-precision/db"
 )
 
 const (
@@ -171,35 +173,52 @@ func samePath(a, b string) bool {
 	return a == b
 }
 
-// sessionClaims carries the password version the token was signed under.
+// sessionClaims carries who the token belongs to and the credential version it
+// was signed under. Role is empty on tokens issued before roles existed; those
+// are treated as operator tokens.
 // Two changes in the same second get different versions, so a cutoff based on
 // the issued-at second cannot leave the older token valid.
 type sessionClaims struct {
-	Pwd int64 `json:"pwd"`
+	Pwd  int64  `json:"pwd"`
+	Role string `json:"role"`
+	UID  int64  `json:"uid"`
 	jwt.RegisteredClaims
 }
 
-// signJWT issues a 7-day HS256 token for user Sentinel Precision at password version 0.
+// signJWT issues a 7-day HS256 operator token at credential version 0.
 func signJWT(key []byte) (string, error) {
 	return signJWTVersion(key, 0)
 }
 
-// signJWTVersion issues a 7-day HS256 token bound to a password version.
+// signJWTVersion issues a 7-day operator token bound to a password version.
 func signJWTVersion(key []byte, version int64) (string, error) {
+	return signSession(key, operatorActor, version)
+}
+
+// signSession issues a 7-day token for one actor at its credential version. For
+// an admin the version is the account's token_version; for the operator it is
+// auth.password_version.
+func signSession(key []byte, who actor, version int64) (string, error) {
+	subject := who.Username
+	if who.ID == 0 || subject == "" {
+		// Keep the historical operator subject so approver/audit records do not
+		// change shape for existing deployments.
+		subject = "Sentinel Precision"
+	}
 	return jwt.NewWithClaims(jwt.SigningMethodHS256, sessionClaims{
-		Pwd: version,
+		Pwd:  version,
+		Role: who.Role,
+		UID:  who.ID,
 		RegisteredClaims: jwt.RegisteredClaims{
-			Subject:   "Sentinel Precision",
+			Subject:   subject,
 			ExpiresAt: jwt.NewNumericDate(time.Now().Add(jwtTTL)),
 			IssuedAt:  jwt.NewNumericDate(time.Now()),
 		},
 	}).SignedString(key)
 }
 
-// verifyJWT returns true when tokenStr is a valid, non-expired HS256 token.
-// version 0 means no password change is stored yet, and any valid token is
-// accepted. A later version requires the token's pwd claim to equal it.
-func verifyJWT(tokenStr string, key []byte, version int64) bool {
+// parseSession returns the claims of a valid, non-expired HS256 token.
+func parseSession(tokenStr string, key []byte) (*sessionClaims, bool) {
 	claims := &sessionClaims{}
 	t, err := jwt.ParseWithClaims(tokenStr, claims, func(t *jwt.Token) (any, error) {
 		if _, ok := t.Method.(*jwt.SigningMethodHMAC); !ok {
@@ -208,6 +227,17 @@ func verifyJWT(tokenStr string, key []byte, version int64) bool {
 		return key, nil
 	})
 	if err != nil || !t.Valid {
+		return nil, false
+	}
+	return claims, true
+}
+
+// verifyJWT returns true when tokenStr is a valid, non-expired HS256 token.
+// version 0 means no password change is stored yet, and any valid token is
+// accepted. A later version requires the token's pwd claim to equal it.
+func verifyJWT(tokenStr string, key []byte, version int64) bool {
+	claims, ok := parseSession(tokenStr, key)
+	if !ok {
 		return false
 	}
 	if version > 0 && claims.Pwd != version {
@@ -216,14 +246,43 @@ func verifyJWT(tokenStr string, key []byte, version int64) bool {
 	return true
 }
 
-// sessionOK reports whether token is still a session for the password version
+// sessionActor resolves tokenStr to the actor it belongs to. Operator tokens are
+// checked against the single global password version; admin tokens are checked
+// against the account's own token version and disabled flag (see roles.go).
+func (s *Server) sessionActor(token string) (actor, bool) {
+	if s.pwdState.Load() == pwdUnreadable {
+		return actor{}, false
+	}
+	claims, ok := parseSession(token, s.jwtKey)
+	if !ok {
+		return actor{}, false
+	}
+	switch claims.Role {
+	case "", db.RoleOperator:
+		if v := s.pwdVersion.Load(); v > 0 && claims.Pwd != v {
+			return actor{}, false
+		}
+		return operatorActor, true
+	case db.RoleAdmin:
+		pg := s.m.pg
+		if pg == nil || claims.UID <= 0 {
+			return actor{}, false
+		}
+		st, err := userStates.get(pg, claims.UID)
+		if err != nil || st.disabled || st.version != claims.Pwd {
+			return actor{}, false
+		}
+		return actor{ID: claims.UID, Username: claims.Subject, Role: st.role}, true
+	}
+	return actor{}, false
+}
+
+// sessionOK reports whether token is still a session for the credential version
 // this process has loaded. A failed version read rejects every token until
 // login reads the counter again.
 func (s *Server) sessionOK(token string) bool {
-	if s.pwdState.Load() == pwdUnreadable {
-		return false
-	}
-	return verifyJWT(token, s.jwtKey, s.pwdVersion.Load())
+	_, ok := s.sessionActor(token)
+	return ok
 }
 
 func (s *Server) passwordHashKey() string {
@@ -336,25 +395,41 @@ func hostWithPort(host, scheme string) string {
 func (s *Server) requireAuth(h http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		p := r.URL.Path
-		if strings.HasPrefix(p, "/api/auth/") || p == "/api/health" || p == "/api/ready" {
-			h.ServeHTTP(w, r)
-			return
-		}
+		// Auth routes stay open (status/init/login must work before a session
+		// exists), but a token that is present is still resolved so that handlers
+		// such as change-password know whether an operator or an admin is acting.
+		exempt := strings.HasPrefix(p, "/api/auth/") || p == "/api/health" || p == "/api/ready"
 		tok := extractToken(r)
-		if tok == "" {
-			writeErr(w, 401, "Unauthorized")
-			return
+		who := actor{}
+		authed := false
+		if tok != "" {
+			if who, authed = s.sessionActor(tok); !authed {
+				who = actor{}
+				if !exempt {
+					writeErr(w, 401, "token is invalid or expired")
+					return
+				}
+			}
 		}
-		if !s.sessionOK(tok) {
-			writeErr(w, 401, "token is invalid or expired")
-			return
-		}
-		switch r.Method {
-		case http.MethodPost, http.MethodPut, http.MethodPatch, http.MethodDelete:
-			if cookieAuthenticated(r) && !sameOrigin(r) {
-				writeErr(w, 403, "cross-origin request refused: a cookie session can change state only from the console's own origin; send the token as Authorization: Bearer instead")
+		if !exempt {
+			if !authed {
+				writeErr(w, 401, "Unauthorized")
 				return
 			}
+			if !who.IsOperator() && !adminAllowed(r.Method, p) {
+				writeErr(w, http.StatusForbidden, "this account may not use this endpoint")
+				return
+			}
+			switch r.Method {
+			case http.MethodPost, http.MethodPut, http.MethodPatch, http.MethodDelete:
+				if cookieAuthenticated(r) && !sameOrigin(r) {
+					writeErr(w, 403, "cross-origin request refused: a cookie session can change state only from the console's own origin; send the token as Authorization: Bearer instead")
+					return
+				}
+			}
+		}
+		if authed {
+			r = r.WithContext(withActor(r.Context(), who))
 		}
 		h.ServeHTTP(w, r)
 	})
@@ -540,8 +615,20 @@ func (s *Server) authChangePassword(w http.ResponseWriter, r *http.Request) {
 	if pg == nil {
 		return
 	}
-	if !s.sessionOK(extractToken(r)) {
-		writeErr(w, 401, "Unauthorized")
+	who := actorFrom(r)
+	if who.Role == "" {
+		// Harmless when requireAuth already resolved the actor; direct handler
+		// calls (tests) skip the middleware.
+		a, ok := s.sessionActor(extractToken(r))
+		if !ok {
+			writeErr(w, 401, "Unauthorized")
+			return
+		}
+		who = a
+	}
+	if !who.IsOperator() {
+		// An admin changes its own account, not the operator's global password.
+		s.changeOwnPassword(w, r, who)
 		return
 	}
 	if wait := s.passwordChangeWait(r); wait > 0 {
@@ -645,10 +732,63 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request, getSetting func(s
 		writeErr(w, 400, "Invalid request format")
 		return
 	}
-	if req.Username != "Sentinel Precision" {
+	// Two credential sources: the operator's single password in settings (the
+	// historical login, username "Sentinel Precision" or "operator") and the
+	// users table for additional restricted accounts.
+	if isOperatorName(req.Username) {
+		s.loginOperator(w, req.Password, ip, getSetting)
+		return
+	}
+	pg := s.m.pg
+	if pg == nil {
+		writeErr(w, 503, errDataSourceUnavailable)
+		return
+	}
+	user, err := pg.UserByUsername(req.Username)
+	if errors.Is(err, db.ErrUserNotFound) {
+		// Same answer for unknown account and wrong password.
 		writeErr(w, 401, "Incorrect username or password")
 		return
 	}
+	if err != nil {
+		writeErr(w, 503, errDataSourceUnavailable)
+		return
+	}
+	if user.Disabled {
+		writeErr(w, 403, "Account is disabled")
+		return
+	}
+	if err := bcrypt.CompareHashAndPassword([]byte(user.PasswordHash), []byte(req.Password)); err != nil {
+		writeErr(w, 401, "Incorrect username or password")
+		return
+	}
+	s.loginLimit.reset(ip)
+	if s.pwdState.Load() == pwdUnreadable {
+		s.loadPasswordVersion()
+	}
+	version, disabled, role, err := pg.UserAuthState(user.ID)
+	if err != nil || disabled {
+		writeErr(w, 503, errDataSourceUnavailable)
+		return
+	}
+	who := actor{ID: user.ID, Username: user.Username, Role: role}
+	tok, err := signSession(s.jwtKey, who, version)
+	if err != nil {
+		writeErr(w, 500, "token generation failed")
+		return
+	}
+	writeJSON(w, 200, map[string]any{"token": tok, "username": who.Username, "role": who.Role})
+}
+
+// isOperatorName reports whether username selects the settings-based operator
+// credential. Older clients still send the literal "Sentinel Precision".
+func isOperatorName(username string) bool {
+	u := strings.ToLower(strings.TrimSpace(username))
+	return u == "" || u == "operator" || u == "sentinel precision"
+}
+
+// loginOperator is the historical single-password login path.
+func (s *Server) loginOperator(w http.ResponseWriter, password, ip string, getSetting func(string) (string, bool, error)) {
 	hash, ok, err := getSetting(s.passwordHashKey())
 	if err != nil {
 		writeErr(w, 503, errDataSourceUnavailable)
@@ -658,7 +798,7 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request, getSetting func(s
 		writeErr(w, 403, "Password not initialized; set a password first")
 		return
 	}
-	if err := bcrypt.CompareHashAndPassword([]byte(hash), []byte(req.Password)); err != nil {
+	if err := bcrypt.CompareHashAndPassword([]byte(hash), []byte(password)); err != nil {
 		writeErr(w, 401, "Incorrect username or password")
 		return
 	}
@@ -675,5 +815,16 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request, getSetting func(s
 		writeErr(w, 500, "token generation failed")
 		return
 	}
-	writeJSON(w, 200, map[string]any{"token": tok})
+	writeJSON(w, 200, map[string]any{"token": tok, "username": operatorActor.Username, "role": operatorActor.Role})
+}
+
+// GET /api/auth/me returns the caller's identity, or 401 without a session. The
+// frontend uses it to pick the right shell (console vs portal).
+func (s *Server) authMe(w http.ResponseWriter, r *http.Request) {
+	who := actorFrom(r)
+	if who.Role == "" {
+		writeErr(w, 401, "Unauthorized")
+		return
+	}
+	writeJSON(w, 200, map[string]any{"username": who.Username, "role": who.Role})
 }

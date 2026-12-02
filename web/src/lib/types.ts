@@ -402,6 +402,7 @@ export interface Company {
   name: string;
   logo?: string; // remote logo URL; when empty the frontend uses the first letter of the name
   asset_count: number;
+  is_client?: boolean;
   scope?: ScopeRow[];
 }
 
@@ -1458,7 +1459,6 @@ export type TaskCredential = TaskCredentialInput & {
   updated_at: string;
 };
 
-
 export interface AssetInterceptRule {
   id: number;
   enabled: boolean;
@@ -1900,4 +1900,115 @@ export interface ChatBridge {
   secret_keys: string[];
   status: ChatBridgeStatus;
   updated_at?: string;
+}
+
+// ---- Portal accounts (operator-managed) ----
+export interface PortalUser {
+  id: number;
+  username: string;
+  role: "operator" | "admin";
+  disabled: boolean;
+  created_by: string;
+  created_at: string;
+}
+
+// ---- Portal companies and their host inventory ----
+export interface PortalCompany {
+  id: number;
+  name: string;
+  industry: string;
+  region: string;
+  scale: string;
+  portal_status: string;
+  hosts_active: number;
+  created_at: string;
+}
+
+export interface CompanyProfileInput {
+  industry: string;
+  region: string;
+  scale: string;
+}
+
+export interface CompanyHost {
+  id: number;
+  company_id: number;
+  hostname: string;
+  status: "active" | "retired";
+  month_key: string;
+  created_by: string;
+  created_at: string;
+  retired_at?: string;
+}
+
+export type DocumentKind = "authorization_letter" | "nda" | "sow";
+
+export interface CompanyDocument {
+  id: number;
+  company_id: number;
+  kind: DocumentKind;
+  filename: string;
+  content_type: string;
+  size_bytes: number;
+  status: "pending" | "approved" | "rejected";
+  note: string;
+  uploaded_by: string;
+  uploaded_at: string;
+  reviewed_by: string;
+  reviewed_at?: string;
+}
+
+export interface PortalTaskRow {
+  id: string;
+  name: string;
+  status: string;
+  approval_status: "none" | "pending" | "approved" | "rejected";
+  rejected_reason?: string;
+  hostname?: string;
+  company_name?: string;
+  created_by?: string;
+  approved_by?: string;
+  created_at: string;
+  prompt_snapshot?: string;
+}
+
+export interface HostRun {
+  id: string;
+  status: string;
+  approval_status: string;
+  created_at: string;
+  completed_at: string;
+  findings: number;
+  breaker_note: string;
+}
+
+export interface HostSchedule {
+  id: number;
+  host_id: number;
+  weekday: number;
+  window_start: string;
+  window_end: string;
+  timebox: string;
+  rate_rps: number;
+  enabled: boolean;
+  last_run_at: string;
+}
+
+export interface PromptTemplate {
+  id: number;
+  nkey: string;
+  engagement: string;
+  version: number;
+  body: string;
+  active: boolean;
+  updated_by: string;
+  created_at: string;
+}
+
+export interface FootprintAccount {
+  host: string;
+  username: string;
+  domain: string;
+  first_seen: string;
+  last_task: string;
 }
