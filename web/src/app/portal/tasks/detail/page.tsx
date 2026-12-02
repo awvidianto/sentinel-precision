@@ -3,7 +3,7 @@
 import * as React from "react";
 
 import Link from "next/link";
-import { useParams } from "next/navigation";
+import { useSearchParams } from "next/navigation";
 
 import { ArrowLeftIcon, FileTextIcon, Loader2Icon } from "lucide-react";
 
@@ -15,9 +15,11 @@ import { api } from "@/lib/api";
 import type { Task } from "@/lib/types";
 
 // Read-only report view: the admin reads the Markdown as produced, no editing.
-export default function PortalReportPage() {
-  const params = useParams<{ id: string }>();
-  const taskId = params?.id ?? "";
+// `?id=` instead of a path param because the static export has no
+// generateStaticParams for dynamic routes.
+function PortalReportInner() {
+  const search = useSearchParams();
+  const taskId = search.get("id") ?? "";
   const [task, setTask] = React.useState<Task | null>(null);
   const [report, setReport] = React.useState("");
   const [loading, setLoading] = React.useState(true);
@@ -77,5 +79,14 @@ export default function PortalReportPage() {
         </Card>
       )}
     </div>
+  );
+}
+
+// useSearchParams must sit under a Suspense boundary for static export.
+export default function PortalReportPage() {
+  return (
+    <React.Suspense fallback={null}>
+      <PortalReportInner />
+    </React.Suspense>
   );
 }

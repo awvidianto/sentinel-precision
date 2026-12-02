@@ -52,7 +52,7 @@ export default function PortalTasksPage() {
               tasks.map((task) => (
                 <Link
                   key={task.id}
-                  href={`/portal/tasks/${task.id}`}
+                  href={`/portal/tasks/detail?id=${task.id}`}
                   className="flex items-center justify-between gap-4 py-3 text-sm hover:opacity-80"
                 >
                   <span className="flex min-w-0 flex-col">

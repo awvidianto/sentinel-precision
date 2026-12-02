@@ -92,7 +92,7 @@ export default function PortalCompaniesPage() {
               companies.map((company) => (
                 <Link
                   key={company.id}
-                  href={`/portal/companies/${company.id}`}
+                  href={`/portal/companies/detail?id=${company.id}`}
                   className="flex items-center justify-between gap-4 py-3 text-sm hover:opacity-80"
                 >
                   <span className="flex min-w-0 flex-col">

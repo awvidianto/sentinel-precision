@@ -3,7 +3,7 @@
 import * as React from "react";
 
 import Link from "next/link";
-import { useParams } from "next/navigation";
+import { useSearchParams } from "next/navigation";
 
 import { ArrowLeftIcon, DownloadIcon, FileTextIcon, Loader2Icon, PlusIcon, Trash2Icon, UploadIcon } from "lucide-react";
 import { toast } from "sonner";
@@ -19,9 +19,9 @@ import type { CompanyDocument, CompanyHost, DocumentKind, FootprintAccount, Host
 
 // Host inventory for one client. Flat hostnames only: no wildcard, no scheme
 // required (the API normalizes and rejects wildcards).
-export default function PortalCompanyDetailPage() {
-  const params = useParams<{ id: string }>();
-  const companyId = Number(params?.id ?? 0);
+function PortalCompanyDetailInner() {
+  const search = useSearchParams();
+  const companyId = Number(search.get("id") ?? 0);
 
   const [company, setCompany] = React.useState<PortalCompany | null>(null);
   const [hosts, setHosts] = React.useState<CompanyHost[]>([]);
@@ -418,7 +418,7 @@ export default function PortalCompanyDetailPage() {
                           {(history[host.id] ?? []).slice(0, 4).map((run) => (
                             <Link
                               key={run.id}
-                              href={`/portal/tasks/${run.id}`}
+                              href={`/portal/tasks/detail?id=${run.id}`}
                               className="flex items-center justify-between"
                             >
                               <span>{new Date(run.created_at).toLocaleDateString()}</span>
@@ -454,5 +454,14 @@ export default function PortalCompanyDetailPage() {
         </>
       )}
     </div>
+  );
+}
+
+// useSearchParams must sit under a Suspense boundary for static export.
+export default function PortalCompanyDetailPage() {
+  return (
+    <React.Suspense fallback={null}>
+      <PortalCompanyDetailInner />
+    </React.Suspense>
   );
 }

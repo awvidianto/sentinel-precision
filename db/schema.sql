@@ -1623,3 +1623,116 @@ CREATE INDEX IF NOT EXISTS idx_coverage_ledger_history_task ON coverage_ledger_h
 -- written with the guarded terminal status, cleared when the task moves back to a
 -- non-terminal state (revive), so an earlier run's reason never marks a later one.
 ALTER TABLE tasks ADD COLUMN IF NOT EXISTS end_reason TEXT NOT NULL DEFAULT '';
+
+-- =====================================================================
+-- Portal: restricted admin accounts, client companies, host inventory,
+-- documents, prompt templates and the approval gate.
+--
+-- The numbered migrations (0016..0020) carry the same statements for existing
+-- databases. Everything is repeated here idempotently because schema.sql is the
+-- complete base a fresh or pre-migration database is built from.
+-- =====================================================================
+CREATE TABLE IF NOT EXISTS users (
+    id            BIGSERIAL PRIMARY KEY,
+    username      TEXT NOT NULL,
+    password_hash TEXT NOT NULL,
+    role          TEXT NOT NULL DEFAULT 'admin' CHECK (role IN ('operator','admin')),
+    disabled      BOOLEAN NOT NULL DEFAULT false,
+    token_version BIGINT NOT NULL DEFAULT 0,
+    created_by    TEXT NOT NULL DEFAULT '',
+    created_at    TIMESTAMPTZ NOT NULL DEFAULT now(),
+    updated_at    TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE UNIQUE INDEX IF NOT EXISTS uq_users_username_lower ON users(lower(username));
+CREATE INDEX IF NOT EXISTS idx_users_created ON users(created_at DESC);
+DROP TRIGGER IF EXISTS trg_users_upd ON users;
+CREATE TRIGGER trg_users_upd BEFORE UPDATE ON users
+    FOR EACH ROW EXECUTE FUNCTION set_updated_at();
+
+ALTER TABLE companies ADD COLUMN IF NOT EXISTS is_client     BOOLEAN NOT NULL DEFAULT false;
+ALTER TABLE companies ADD COLUMN IF NOT EXISTS industry      TEXT NOT NULL DEFAULT '';
+ALTER TABLE companies ADD COLUMN IF NOT EXISTS region        TEXT NOT NULL DEFAULT '';
+ALTER TABLE companies ADD COLUMN IF NOT EXISTS scale         TEXT NOT NULL DEFAULT '';
+ALTER TABLE companies ADD COLUMN IF NOT EXISTS portal_status TEXT NOT NULL DEFAULT 'draft';
+CREATE INDEX IF NOT EXISTS idx_companies_client ON companies(is_client, name) WHERE is_client;
+
+CREATE TABLE IF NOT EXISTS company_hosts (
+    id         BIGSERIAL PRIMARY KEY,
+    company_id BIGINT NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
+    hostname   TEXT NOT NULL,
+    status     TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active','retired')),
+    month_key  TEXT NOT NULL,
+    created_by TEXT NOT NULL DEFAULT '',
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    retired_at TIMESTAMPTZ
+);
+CREATE UNIQUE INDEX IF NOT EXISTS uq_company_hosts_active
+    ON company_hosts(company_id, lower(hostname)) WHERE status = 'active';
+CREATE INDEX IF NOT EXISTS idx_company_hosts_company ON company_hosts(company_id, id);
+CREATE INDEX IF NOT EXISTS idx_company_hosts_month ON company_hosts(company_id, month_key);
+
+CREATE TABLE IF NOT EXISTS company_documents (
+    id           BIGSERIAL PRIMARY KEY,
+    company_id   BIGINT NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
+    kind         TEXT NOT NULL CHECK (kind IN ('authorization_letter','nda','sow')),
+    filename     TEXT NOT NULL,
+    stored_name  TEXT NOT NULL,
+    content_type TEXT NOT NULL DEFAULT '',
+    size_bytes   BIGINT NOT NULL DEFAULT 0,
+    status       TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending','approved','rejected')),
+    note         TEXT NOT NULL DEFAULT '',
+    uploaded_by  TEXT NOT NULL DEFAULT '',
+    uploaded_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
+    reviewed_by  TEXT NOT NULL DEFAULT '',
+    reviewed_at  TIMESTAMPTZ
+);
+CREATE INDEX IF NOT EXISTS idx_company_documents_company ON company_documents(company_id, kind, id DESC);
+CREATE INDEX IF NOT EXISTS idx_company_documents_pending ON company_documents(status, id DESC) WHERE status = 'pending';
+
+CREATE TABLE IF NOT EXISTS prompt_templates (
+    id         BIGSERIAL PRIMARY KEY,
+    nkey       TEXT NOT NULL,
+    engagement TEXT NOT NULL DEFAULT '',
+    version    INTEGER NOT NULL,
+    body       TEXT NOT NULL,
+    active     BOOLEAN NOT NULL DEFAULT true,
+    updated_by TEXT NOT NULL DEFAULT '',
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    UNIQUE (nkey, version)
+);
+CREATE UNIQUE INDEX IF NOT EXISTS uq_prompt_templates_active ON prompt_templates(nkey) WHERE active;
+
+ALTER TABLE tasks ADD COLUMN IF NOT EXISTS approval_status TEXT NOT NULL DEFAULT 'none'
+    CHECK (approval_status IN ('none','pending','approved','rejected'));
+ALTER TABLE tasks ADD COLUMN IF NOT EXISTS approved_by        TEXT NOT NULL DEFAULT '';
+ALTER TABLE tasks ADD COLUMN IF NOT EXISTS approved_at        TIMESTAMPTZ;
+ALTER TABLE tasks ADD COLUMN IF NOT EXISTS rejected_reason    TEXT NOT NULL DEFAULT '';
+ALTER TABLE tasks ADD COLUMN IF NOT EXISTS created_by         TEXT NOT NULL DEFAULT '';
+ALTER TABLE tasks ADD COLUMN IF NOT EXISTS prompt_snapshot    TEXT NOT NULL DEFAULT '';
+ALTER TABLE tasks ADD COLUMN IF NOT EXISTS prompt_template_id BIGINT REFERENCES prompt_templates(id) ON DELETE SET NULL;
+ALTER TABLE tasks ADD COLUMN IF NOT EXISTS company_host_id    BIGINT REFERENCES company_hosts(id) ON DELETE SET NULL;
+ALTER TABLE tasks ADD COLUMN IF NOT EXISTS breaker_pauses     INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE tasks ADD COLUMN IF NOT EXISTS breaker_resume_at  TIMESTAMPTZ;
+ALTER TABLE tasks ADD COLUMN IF NOT EXISTS breaker_note       TEXT NOT NULL DEFAULT '';
+CREATE INDEX IF NOT EXISTS idx_tasks_approval ON tasks(approval_status, created_at DESC)
+    WHERE deleted_at IS NULL AND approval_status <> 'none';
+CREATE UNIQUE INDEX IF NOT EXISTS uq_tasks_live_host ON tasks(company_host_id)
+    WHERE company_host_id IS NOT NULL AND deleted_at IS NULL
+      AND status IN ('created','running','paused');
+
+CREATE TABLE IF NOT EXISTS host_schedules (
+    id           BIGSERIAL PRIMARY KEY,
+    host_id      BIGINT NOT NULL UNIQUE REFERENCES company_hosts(id) ON DELETE CASCADE,
+    weekday      INTEGER NOT NULL DEFAULT 1 CHECK (weekday BETWEEN 1 AND 7),
+    window_start TEXT NOT NULL DEFAULT '01:00',
+    window_end   TEXT NOT NULL DEFAULT '05:00',
+    timebox      TEXT NOT NULL DEFAULT '1 sesi',
+    rate_rps     INTEGER NOT NULL DEFAULT 10,
+    enabled      BOOLEAN NOT NULL DEFAULT true,
+    last_run_at  TIMESTAMPTZ,
+    created_at   TIMESTAMPTZ NOT NULL DEFAULT now(),
+    updated_at   TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+DROP TRIGGER IF EXISTS trg_host_schedules_upd ON host_schedules;
+CREATE TRIGGER trg_host_schedules_upd BEFORE UPDATE ON host_schedules
+    FOR EACH ROW EXECUTE FUNCTION set_updated_at();
