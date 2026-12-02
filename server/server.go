@@ -333,7 +333,7 @@ func New(ctx context.Context, m *Manager, skillDir string, dataDir string, keyDi
 	s.wireInterceptReviewer() // LLM fallback approval: commands that hit no interception rule go to the model for judgment
 	// Background portal loops start last, once every field above is initialised.
 	go s.seedTemplates()
-	go s.runScheduleLoop()
+	go s.runScheduleLoop(ctx)
 	return s
 }
 

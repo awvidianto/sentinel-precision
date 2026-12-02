@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -151,8 +152,10 @@ func validClock(v string) bool {
 	return err == nil
 }
 
-// runScheduleLoop ticks the weekly schedules and the circuit breaker.
-func (s *Server) runScheduleLoop() {
+// runScheduleLoop ticks the weekly schedules and the circuit breaker. ctx is
+// passed in rather than read from s.ctx: tests reassign that field after New
+// returns, and a background reader of it is a data race.
+func (s *Server) runScheduleLoop(ctx context.Context) {
 	if s.m == nil || s.m.pg == nil {
 		return
 	}
@@ -160,7 +163,7 @@ func (s *Server) runScheduleLoop() {
 	defer tick.Stop()
 	for {
 		select {
-		case <-s.ctx.Done():
+		case <-ctx.Done():
 			return
 		case <-tick.C:
 			s.fireDueSchedules(time.Now())
